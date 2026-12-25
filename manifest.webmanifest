@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Diet Planner",
+  "short_name": "Diet Planner",
+  "description": "Piano alimentare settimanale, ricette e lista della spesa offline",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f7f8f5",
+  "theme_color": "#f7f8f5",
+  "lang": "it",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
