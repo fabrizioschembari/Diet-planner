@@ -78,6 +78,37 @@ input:focus,select:focus,button:focus-visible{outline-color:#80d8b8}
 .brand-logo{background:#236f5d;color:#fff}
 @media (prefers-reduced-motion:reduce){.progress>div{transition:none}}
 
+/* Daily calorie control and swipe actions */
+.day-kcal-form{display:flex;align-items:center;gap:7px;margin-top:3px}
+.day-kcal-form input{
+  width:4.7ch;min-height:44px;padding:2px 3px;border:0;border-bottom:1px dashed var(--green);
+  border-radius:0;background:transparent;
+}
+.day-kcal-form input:focus{border-bottom-style:solid}
+.day-kcal-form .btn{min-height:44px}
+.day-kcal-target{text-align:right;display:grid;justify-items:end;gap:5px}
+.day-kcal-target .text-btn{min-height:32px}
+.meal-swipe{position:relative;overflow:hidden;border-radius:15px}
+.meal-swipe>.meal{position:relative;z-index:1;touch-action:pan-y pinch-zoom;user-select:none;
+  transform:translateX(calc(-1 * var(--swipe-distance,0px)));transition:transform .18s ease-out;
+}
+.meal-swipe>.meal:focus-visible{outline-offset:-3px}
+.meal-swipe.is-dragging>.meal{transition:none}
+.meal-actions{
+  position:absolute;inset:0 0 0 auto;width:min(11rem,65%);display:flex;gap:4px;
+  padding:0 0 0 4px;visibility:hidden;transition:visibility 0s .18s;
+}
+.meal-swipe.is-open>.meal-actions,.meal-swipe.is-dragging>.meal-actions{visibility:visible;transition-delay:0s}
+.meal-actions button{flex:1;min-width:0;border:0;border-radius:12px;padding:4px;
+  font-size:11px;font-weight:800;
+}
+.meal-actions button:focus-visible{outline-offset:-4px}
+.meal-actions .replace-meal{background:#f3c456;color:#231b08}
+.meal-actions .delete-meal{background:#b93740;color:#fff}
+.meal-swipe .meal-caption,.meal-swipe .meal-name,.meal-swipe .meal-meta{display:block}
+.meal-add-label{color:var(--green)}
+.detail-actions .remove-meal{color:#ffb5b9}
+@media (prefers-reduced-motion:reduce){.meal-swipe>.meal,.meal-actions{transition:none}}
 </style>
   
   <title>Diet Planner</title>
@@ -113,7 +144,10 @@ function recipe(id){return state.customRecipes?.find(r=>r.id===id)||SEED.catalog
 function week(){if(!state.weeks[ui.week])state.weeks[ui.week]={days:deep(SEED.template),offsets:[0,0,0,0,0,0,0],shopping:{pantry:{},purchased:{}},eaten:{}};return state.weeks[ui.week];}
 function bmr(){const s=state.settings;if(!s.weight||!s.height||!s.age)return null;return Math.round(10*s.weight+6.25*s.height-5*s.age+(s.sex==='male'?5:-161));}
 function tdee(){return bmr()?Math.round(bmr()*state.settings.activity):null;}
-function budget(i){return state.settings.energyTarget+(week().offsets[i]||0);}
+function budget(i){
+ const w=week();
+ return (w.dayTargets?.[i]??state.settings.energyTarget)+(w.offsets[i]||0);
+}
 function totalMacro(ings){return ings.reduce((acc,x)=>{for(const k of ['kcal','protein','carbs','fat','fiber'])acc[k]+=(Number(x[k])||0)*(Number(x.g)||0)/100;return acc;},{kcal:0,protein:0,carbs:0,fat:0,fiber:0});}
 function baseMeals(i){const day=week().days[i];return SEED.slots.map(slot=>{
  const entry=day[slot.id];const r=entry?recipe(entry.recipeId):null;
@@ -139,7 +173,8 @@ function adjustRange(item,dir){
 // Adapt only unlocked lunch/dinner ingredients; preserve the yogurt breakfast, desserts, vegetables, and manually edited quantities.
 function dailyMeals(i){
  const meals=baseMeals(i);
- if(!state.settings.autoBalance)return meals;
+ // A day target or an explicitly removed meal requests a new calculation for that date.
+ if(!state.settings.autoBalance&&week().dayTargets?.[i]==null&&!meals.some(m=>m.entry===null))return meals;
  let current=meals.reduce((sum,m)=>sum+totalMacro(m.items).kcal,0),remaining=budget(i)-current;
  if(Math.abs(remaining)<4)return meals;
  const plus=remaining>0;
@@ -196,9 +231,53 @@ function stats(m){return `<div class="detail-stats">${[['kcal','kcal'],['protein
 function navigate(view){ui.view=view;ui.modal=null;render();window.scrollTo({top:0,behavior:'instant'});}
 function weekControl(){return `<div class="week-head"><button class="btn icon secondary" aria-label="Settimana precedente" data-action="weekprev">‹</button><div style="text-align:center"><div class="eyebrow">Settimana</div><b>${esc(weekLabel())}</b></div><button class="btn icon secondary" aria-label="Settimana successiva" data-action="weeknext">›</button></div>`;}
 function dayStrip(){return `<div class="week-day-grid">${DAYS.map((d,i)=>`<button class="day-btn ${ui.day===i?'active':''} ${isoDate(dateForDay(i))===isoDate(new Date())?'today':''}" data-action="day" data-index="${i}"><strong>${d}</strong><span>${dateForDay(i).getDate()}</span></button>`).join('')}</div>`;}
-function mealCard(m){if(!m.recipe)return '';const macro=totalMacro(m.items);return `<button class="meal" data-action="detail" data-slot="${m.slot}"><div class="meal-icon">${ICONS[m.slot]}</div><div class="grow"><div class="meal-caption">${esc(m.label)} ${m.entry?.locked?'· Fisso':'· Adattabile'}</div><div class="meal-name">${esc(m.recipe.name)}</div><div class="meal-meta">${fmt(macro.kcal)} kcal · ${fmt(macro.protein)} g proteine</div></div><span class="meal-next">›</span></button>`;}
-function todayView(){const d=dayTotals(ui.day),target=budget(ui.day),meals=dailyMeals(ui.day);return `${head('Il tuo menu',dayLabel(ui.day))}${weekControl()}${dayStrip()}<div class="card soft" style="margin-top:15px"><div class="between row"><div><div class="eyebrow">Pianificato</div><div class="big-num num">${fmt(d.kcal)} <span class="tiny">kcal</span></div></div><span class="pill ${Math.abs(target-d.kcal)>90?'sand':''}">Target ${fmt(target)}</span></div><div style="margin:12px 0 7px">${progress(d.kcal,target)}</div><div class="between row tiny"><span>${fmt(d.protein)} g proteine · ${fmt(d.fiber)} g fibre</span><span>${d.kcal-target>=0?'+':''}${fmt(d.kcal-target)} kcal</span></div></div>${Math.abs(d.kcal-target)>120?`<div class="alert" style="margin-top:10px">Lo scarto di ${fmt(d.kcal-target)} kcal non è stato compensato automaticamente: verifica i pasti bloccati o modifica le porzioni.</div>`:''}<div class="section"><h2>I pasti di oggi</h2><button class="text-btn" data-action="view" data-view="week">Settimana ↗</button></div><div class="stack">${meals.map(mealCard).join('')}</div><div class="section"><h2>Riepilogo nutrizionale</h2></div><div class="card">${stats(d)}<p class="note">Stime derivate dalle grammature. Non sono valori di laboratorio né confermano che il pasto sia stato effettivamente consumato.</p></div>`;}
-function weekView(){const w=week(),totals=weekTotals();const sum=totals.reduce((x,y)=>x+y.kcal,0);const cap=state.settings.energyTarget*7;const offsets=w.offsets.reduce((a,b)=>a+b,0);return `${head('La tua settimana','Pianificazione flessibile')}${weekControl()}<div class="card soft"><div class="row between"><div><div class="eyebrow">Totale pianificato</div><div class="big-num">${fmt(sum)} <span class="tiny">kcal</span></div></div><span class="pill">Budget ${fmt(cap)} kcal</span></div><div style="margin:12px 0 8px">${progress(sum,cap)}</div><div class="tiny">Media ${fmt(sum/7)} kcal/giorno · ${fmt(totals.reduce((a,x)=>a+x.protein,0)/7)} g proteine/die</div></div><div class="section"><h2>Sette giornate</h2><button class="text-btn" data-action="transfer">Sposta calorie ⇄</button></div><div class="card">${DAYS.map((d,i)=>`<button style="border:0;background:transparent;width:100%;text-align:left;color:inherit" data-action="day" data-index="${i}" data-switch="today"><div class="day-sum"><div><div class="sm-title">${d} ${dateForDay(i).getDate()}</div><div class="small">${esc(recipe(w.days[i].lunch.recipeId)?.name||'')} · ${esc(recipe(w.days[i].dinner.recipeId)?.name||'')}</div></div><div style="text-align:right"><b class="num">${fmt(totals[i].kcal)}</b><div class="tiny">target ${fmt(budget(i))}</div></div></div></button>`).join('')}</div><div class="section"><h2>Bilancio calorico</h2></div><div class="card"><p class="note">Ogni settimana ha un budget di <b>${fmt(cap)} kcal</b>. Puoi trasferire calorie tra giorni senza cambiarlo, oppure modificare la media giornaliera nelle Impostazioni.</p><div class="detail-actions"><button class="btn secondary" data-action="transfer">Sposta kcal</button><button class="btn ghost" data-action="settings">Modifica obiettivo</button></div></div>`;}
+function mealCard(m){
+ const {slot,label}=m;
+ const icon=`<span class="meal-icon" aria-hidden="true">${ICONS[slot]}</span>`;
+ if(!m.recipe){
+  return `<button class="meal" data-action="swap" data-slot="${slot}">${icon}<span class="grow"><span class="meal-caption">${esc(label)}</span><br><span class="meal-name meal-add-label">Aggiungi ricetta</span></span></button>`;
+ }
+ const macro=totalMacro(m.items);
+ return `<div class="meal-swipe">
+   <button class="meal" data-action="detail" data-slot="${slot}" aria-keyshortcuts="ArrowLeft">
+    ${icon}<span class="grow"><span class="meal-caption">${esc(label)} ${m.entry.locked?'· Fisso':'· Adattabile'}</span>
+    <span class="meal-name">${esc(m.recipe.name)}</span><span class="meal-meta">${fmt(macro.kcal)} kcal · ${fmt(macro.protein)} g proteine</span></span>
+   </button>
+   <div class="meal-actions" inert>
+    <button class="replace-meal" data-action="swap" data-slot="${slot}" aria-label="Sostituisci ${esc(m.recipe.name)}">Sostituisci</button>
+    <button class="delete-meal" data-action="remove-meal" data-slot="${slot}" aria-label="Elimina ${esc(m.recipe.name)}">Elimina</button>
+   </div>
+  </div>`;
+}
+function todayView(){
+ const d=dayTotals(ui.day),target=budget(ui.day),meals=dailyMeals(ui.day);
+ const hasTarget=week().dayTargets?.[ui.day]!=null;
+ return `${head('Il tuo menu',dayLabel(ui.day))}${weekControl()}${dayStrip()}
+ <div class="card soft" style="margin-top:15px">
+  <div class="between row">
+   <div>
+    <label class="eyebrow" for="day-calories">Calorie pianificate</label>
+    <form class="day-kcal-form" id="day-calories-form">
+     <input class="big-num num" type="text" inputmode="numeric" enterkeyhint="done" autocomplete="off" id="day-calories" name="calories" aria-label="Calorie pianificate. Modifica il target del giorno" value="${Math.round(d.kcal)}" required>
+     <span class="tiny">kcal</span>
+     <button class="btn sm secondary" type="submit" aria-label="Applica target per questo giorno">OK</button>
+    </form>
+   </div>
+   <div class="day-kcal-target">
+    <span class="pill ${Math.abs(target-d.kcal)>90?'sand':''}">Target ${fmt(target)}</span>
+    ${hasTarget?'<button class="text-btn" data-action="reset-day-calories">Ripristina target</button>':''}
+   </div>
+  </div>
+  <div style="margin:12px 0 7px">${progress(d.kcal,target)}</div>
+  <div class="between row tiny"><span>${fmt(d.protein)} g proteine · ${fmt(d.fiber)} g fibre</span><span>${d.kcal-target>=0?'+':''}${fmt(d.kcal-target)} kcal</span></div>
+ </div>
+ ${Math.abs(d.kcal-target)>120?`<div class="alert" style="margin-top:10px">Scarto di ${fmt(d.kcal-target)} kcal dal target. Controlla i pasti presenti e le porzioni adattabili.</div>`:''}
+ <div class="section"><h2>I pasti di oggi</h2><button class="text-btn" data-action="view" data-view="week">Settimana ↗</button></div>
+ <div class="stack">${meals.map(mealCard).join('')}</div>
+ <div class="section"><h2>Riepilogo nutrizionale</h2></div>
+ <div class="card">${stats(d)}<p class="note">Stime derivate dalle grammature. Non sono valori di laboratorio né confermano che il pasto sia stato effettivamente consumato.</p></div>`;
+}
+function weekView(){const w=week(),totals=weekTotals();const sum=totals.reduce((x,y)=>x+y.kcal,0);const cap=state.settings.energyTarget*7;const dailyTargetSum=DAYS.reduce((sum,_,i)=>sum+budget(i),0);return `${head('La tua settimana','Pianificazione flessibile')}${weekControl()}<div class="card soft"><div class="row between"><div><div class="eyebrow">Totale pianificato</div><div class="big-num">${fmt(sum)} <span class="tiny">kcal</span></div></div><span class="pill">Budget ${fmt(cap)} kcal</span></div><div style="margin:12px 0 8px">${progress(sum,cap)}</div><div class="tiny">Media ${fmt(sum/7)} kcal/giorno · ${fmt(totals.reduce((a,x)=>a+x.protein,0)/7)} g proteine/die</div></div><div class="section"><h2>Sette giornate</h2><button class="text-btn" data-action="transfer">Sposta calorie ⇄</button></div><div class="card">${DAYS.map((d,i)=>`<button style="border:0;background:transparent;width:100%;text-align:left;color:inherit" data-action="day" data-index="${i}" data-switch="today"><div class="day-sum"><div><div class="sm-title">${d} ${dateForDay(i).getDate()}</div><div class="small">${esc([w.days[i].lunch,w.days[i].dinner].map(entry=>recipe(entry?.recipeId)?.name).filter(Boolean).join(' · ')||'Nessun pranzo o cena')}</div></div><div style="text-align:right"><b class="num">${fmt(totals[i].kcal)}</b><div class="tiny">target ${fmt(budget(i))}</div></div></div></button>`).join('')}</div><div class="section"><h2>Bilancio calorico</h2></div><div class="card"><p class="note">Il budget di base è di <b>${fmt(cap)} kcal</b>. ${dailyTargetSum!==cap?`La somma dei target dei singoli giorni è <b>${fmt(dailyTargetSum)} kcal</b>. `:''}Puoi modificare la media negli Obiettivi o spostare calorie tra due giorni.</p><div class="detail-actions"><button class="btn secondary" data-action="transfer">Sposta kcal</button><button class="btn ghost" data-action="settings">Modifica obiettivo</button></div></div>`;}
 function filterCatalog(type,query){return SEED.catalog.concat(state.customRecipes||[]).filter(r=>{
  if(type!=='Tutte'&&!((r.type||'').includes(type)||(r.category||'').includes(type)))return false;
  return `${r.name} ${r.category} ${r.ingredients.map(x=>x.name).join(' ')}`.toLowerCase().includes(query.toLowerCase());
@@ -209,12 +288,23 @@ function shoppingTotals(){const agg={};for(let d=0;d<7;d++)for(const m of dailyM
 function shoppingView(){const w=week(),list=shoppingTotals(),grouped={};let remainingCount=0;for(const [name,qty] of Object.entries(list).sort((a,b)=>a[0].localeCompare(b[0],'it'))){const pantry=w.shopping.pantry[name]||0,purchased=w.shopping.purchased[name]||0,need=Math.max(0,Math.ceil(qty-pantry-purchased));if(need>0)remainingCount++;const cat=groupFor(name);(grouped[cat]||=[]).push({name,qty,pantry,purchased,need});}
 return `${head('Lista della spesa','Generata dai pasti pianificati')}<div class="card soft" style="margin-bottom:13px"><div class="row between"><div><div class="big-num">${remainingCount}</div><div class="tiny">prodotti ancora da acquistare</div></div><button class="btn secondary sm" data-action="shopreset">Nuova spesa</button></div><p class="sub">Le quantità sono nette e indicative. Considera le confezioni e i pesi sgocciolati.</p></div>${Object.keys(grouped).sort().map(cat=>`<div class="section"><h2>${esc(cat)}</h2></div><div class="card" style="padding:5px 13px">${grouped[cat].map(x=>`<div class="shopping-row"><div class="grow"><div class="item-title ${x.need===0?'done':''}">${esc(x.name)}</div><div class="amount">Richiesti ${fmt(x.qty)} g · Dispensa ${fmt(x.pantry)} g${x.purchased>0?' · Acquistati '+fmt(x.purchased)+' g':''}</div>${x.need?`<div class="small accent" style="margin-top:4px"><b>Da comprare: ${fmt(x.need)} g</b></div>`:'<div class="small accent" style="margin-top:4px">Coperto ✓</div>'}</div><button class="btn sm ${x.need?'secondary':'ghost'}" data-action="shopitem" data-name="${esc(x.name)}">${x.need?'Gestisci':'Modifica'}</button></div>`).join('')}</div>`).join('')}<p class="note" style="margin-top:15px">Quando sostituisci una ricetta, le quantità richieste cambiano automaticamente. I prodotti già acquistati restano registrati; se serve una quantità aggiuntiva, appare di nuovo tra quelli da comprare.</p>`;}
 function settingsView(){const s=state.settings;const basal=bmr(),total=tdee();return `${head('Obiettivi','Profilo e budget alimentare')}<form id="settings-form" class="stack"><div class="card"><h3>Profilo per la stima energetica</h3><p class="sub">I dati restano soltanto sul telefono. Il metabolismo basale è una stima, non una misurazione.</p><div class="form-two" style="margin-top:15px"><label class="field">Peso (kg)<input type="number" step="0.1" min="30" max="250" name="weight" placeholder="es. 90" value="${s.weight??''}"/></label><label class="field">Altezza (cm)<input type="number" min="100" max="230" name="height" placeholder="es. 183" value="${s.height??''}"/></label><label class="field">Età (anni)<input type="number" min="18" max="100" name="age" placeholder="es. 31" value="${s.age??''}"/></label><label class="field">Formula<select name="sex"><option value="male" ${s.sex==='male'?'selected':''}>Maschile</option><option value="female" ${s.sex==='female'?'selected':''}>Femminile</option></select></label></div><label class="field">Fattore di attività (stima)<select name="activity">${[[1.2,'1,20 · Molto sedentario'],[1.3,'1,30 · Sedentario con qualche movimento'],[1.4,'1,40 · Leggermente attivo'],[1.5,'1,50 · Moderatamente attivo']].map(([v,n])=>`<option value="${v}" ${s.activity===v?'selected':''}>${n}</option>`).join('')}</select></label>${basal?`<div class="metricrow"><div class="metric"><div class="value">${fmt(basal)}</div><div class="label">BMR kcal</div></div><div class="metric"><div class="value">${fmt(total)}</div><div class="label">TDEE kcal</div></div><div class="metric"><div class="value">${fmt(total-s.energyTarget)}</div><div class="label">Deficit teorico</div></div></div>`:'<div class="alert">Inserisci peso, altezza ed età e salva per ottenere BMR e dispendio totale stimato.</div>'}</div><div class="card"><h3>Target calorico</h3><p class="sub">La media giornaliera determina il budget di sette giorni; le giornate possono avere valori diversi.</p><div class="form-two" style="margin-top:15px"><label class="field">Media kcal/giorno<input type="number" required min="1600" max="3000" step="25" name="energyTarget" value="${s.energyTarget}"/></label><label class="field">Proteine g/giorno<input type="number" required min="60" max="230" step="5" name="proteinTarget" value="${s.proteinTarget}"/></label></div><div class="card soft"><div class="eyebrow">Budget settimanale</div><div class="big-num">${fmt(s.energyTarget*7)} <span class="tiny">kcal</span></div></div><label class="switchrow"><span>Adatta automaticamente le grammature di pranzo e cena</span><input type="checkbox" name="autoBalance" ${s.autoBalance?'checked':''}/></label><p class="note">La regolazione agisce solo su ingredienti flessibili, entro limiti pratici. Se non raggiunge l'obiettivo, segnala uno scarto; non è una prescrizione medica.</p></div><button type="submit" class="btn wide">Salva obiettivi</button></form><div class="section"><h2>Archivio e privacy</h2></div><div class="card stack"><div class="success">Tutte le tue modifiche vengono salvate in IndexedDB su questo dispositivo. Nessun login o sincronizzazione cloud.</div><button class="btn secondary wide" data-action="export">Esporta backup JSON</button><button class="btn secondary wide" data-action="import">Importa backup JSON</button><input id="backup-file" type="file" accept="application/json,.json" hidden/><p class="note">Salva periodicamente il backup in File o iCloud Drive. L'eliminazione dei dati Safari o dell'app può cancellare la pianificazione locale.</p><button class="btn ghost wide" data-action="updateapp">Controlla aggiornamenti dell'app</button></div><div class="section"><h2>Informazioni</h2></div><p class="note">Calcoli nutrizionali basati sul ricettario fornito, con stime indicative e senza dati verificati sui grassi saturi. Le indicazioni sanitarie e i target vanno verificati con un professionista abilitato.</p>`;}
-function render(){const root=$('#app');if(!root)return;let content='';try{content=({today:todayView,week:weekView,recipes:recipesView,shopping:shoppingView,settings:settingsView})[ui.view]();}catch(e){console.error(e);content=`<div class="alert">Errore di visualizzazione. ${esc(e.message)}</div>`;}
+function render(){setOpenMeal(null);mealGesture=null;suppressMealTap=null;const root=$('#app');if(!root)return;let content='';try{content=({today:todayView,week:weekView,recipes:recipesView,shopping:shoppingView,settings:settingsView})[ui.view]();}catch(e){console.error(e);content=`<div class="alert">Errore di visualizzazione. ${esc(e.message)}</div>`;}
 root.innerHTML=`<div class="app-shell"><header class="top"><div class="brand"><div class="brand-logo">◒</div>DIET PLANNER</div><span class="top-status">● Solo su questo dispositivo</span></header><main>${content}</main></div><nav class="tabs"><div class="tabs-in">${[['today','⌂','Oggi'],['week','▦','Settimana'],['recipes','◫','Ricette'],['shopping','▤','Spesa'],['settings','⚙','Obiettivi']].map(([id,ico,label])=>`<button class="tab ${ui.view===id?'active':''}" data-action="view" data-view="${id}"><span class="tab-icon">${ico}</span><span>${label}</span></button>`).join('')}</div></nav>${ui.modal?modalView():''}`;}
 function mealDetail(slot){let m=currentMeal(slot),a=m.entry,t=totalMacro(m.items);if(!m.recipe)return '';
-return `<div class="eyebrow">${esc(m.label)} · ${DAYS[ui.day]}</div><h2>${esc(m.recipe.name)}</h2><div class="row" style="margin-top:10px"><span class="pill">${fmt(m.recipe.minutes||20)} min</span><span class="pill grey">${esc(m.recipe.category)}</span></div>${stats(t)}<div class="section"><h2>Ingredienti</h2><span class="hint">Peso netto / a crudo se applicabile</span></div><table class="ing-table"><thead><tr><th>Ingrediente</th><th>Grammi</th><th>kcal</th></tr></thead><tbody>${m.items.map(x=>`<tr><td>${esc(x.name)} ${x.edited?'<span class="pill sand">Personal.</span>':''}</td><td><input aria-label="Grammi ${esc(x.name)}" type="number" step="1" min="0" max="2000" value="${fmt(x.g,1).replace(',','.')}" data-ing="${x.index}" data-slot="${slot}"/></td><td>${fmt(x.kcal*x.g/100)}</td></tr>`).join('')}</tbody></table><label class="switchrow" style="margin-top:8px"><span>Blocca questo pasto dal ribilanciamento automatico</span><input type="checkbox" data-lock-slot="${slot}" ${a.locked?'checked':''}></label><div class="section"><h2>Preparazione</h2></div><p class="note">${esc(m.recipe.method)}</p>${m.recipe.note?`<p class="callout" style="margin-top:10px">${esc(m.recipe.note)}</p>`:''}<div class="detail-actions"><button class="btn secondary" data-action="swap" data-slot="${slot}">⇄ Sostituisci</button><button class="btn" data-action="closemodal">Chiudi</button></div>`;}
+return `<div class="eyebrow">${esc(m.label)} · ${DAYS[ui.day]}</div><h2>${esc(m.recipe.name)}</h2><div class="row" style="margin-top:10px"><span class="pill">${fmt(m.recipe.minutes||20)} min</span><span class="pill grey">${esc(m.recipe.category)}</span></div>${stats(t)}<div class="section"><h2>Ingredienti</h2><span class="hint">Peso netto / a crudo se applicabile</span></div><table class="ing-table"><thead><tr><th>Ingrediente</th><th>Grammi</th><th>kcal</th></tr></thead><tbody>${m.items.map(x=>`<tr><td>${esc(x.name)} ${x.edited?'<span class="pill sand">Personal.</span>':''}</td><td><input aria-label="Grammi ${esc(x.name)}" type="number" step="1" min="0" max="2000" value="${fmt(x.g,1).replace(',','.')}" data-ing="${x.index}" data-slot="${slot}"/></td><td>${fmt(x.kcal*x.g/100)}</td></tr>`).join('')}</tbody></table><label class="switchrow" style="margin-top:8px"><span>Blocca questo pasto dal ribilanciamento automatico</span><input type="checkbox" data-lock-slot="${slot}" ${a.locked?'checked':''}></label><div class="section"><h2>Preparazione</h2></div><p class="note">${esc(m.recipe.method)}</p>${m.recipe.note?`<p class="callout" style="margin-top:10px">${esc(m.recipe.note)}</p>`:''}<div class="detail-actions"><button class="btn secondary" data-action="swap" data-slot="${slot}">Sostituisci</button><button class="btn ghost remove-meal" data-action="remove-meal" data-slot="${slot}">Elimina</button><button class="btn" data-action="closemodal">Chiudi</button></div>`;}
 function catalogDetail(id){const r=recipe(id);if(!r)return '<p>Ricetta non trovata.</p>';return `<div class="eyebrow">${esc(r.category)} · ${fmt(r.minutes||20)} min</div><h2>${esc(r.name)}</h2>${stats(totalMacro(r.ingredients))}<div class="section"><h2>Ingredienti per porzione</h2></div><table class="ing-table"><thead><tr><th>Ingrediente</th><th>Grammi</th><th>kcal</th></tr></thead><tbody>${r.ingredients.map(x=>`<tr><td>${esc(x.name)}</td><td>${fmt(x.g,1)}</td><td>${fmt(x.kcal*x.g/100)}</td></tr>`).join('')}</tbody></table><div class="section"><h2>Preparazione</h2></div><p class="note">${esc(r.method)}</p>${r.note?`<p class="callout" style="margin-top:10px">${esc(r.note)}</p>`:''}<div class="detail-actions"><button class="btn" data-action="closemodal">Chiudi</button></div>`;}
-function swapView(slot){let current=currentMeal(slot),type=SEED.slots.find(x=>x.id===slot)?.type||'';const alternatives=SEED.catalog.filter(r=>r.type===type&&r.id!==current.recipe.id).sort((a,b)=>Math.abs(a.kcal-current.recipe.kcal)-Math.abs(b.kcal-current.recipe.kcal));return `<div class="eyebrow">Sostituisci ${esc(current.label.toLowerCase())}</div><h2>Scegli una ricetta</h2><p class="sub">Le alternative sono ordinate per vicinanza calorica. La lista della spesa si aggiorna automaticamente.</p><div style="margin-top:13px">${alternatives.map(r=>`<button class="recipe-item" data-action="choose" data-slot="${slot}" data-recipe="${esc(r.id)}"><div class="meal-icon">${type==='Dolcetto'?'🍫':type==='Colazione'?'☕':type==='Merenda'?'🍎':'🍲'}</div><div class="grow"><div class="recipe-title">${esc(r.name)}</div><div class="recipe-sub">${fmt(r.kcal)} kcal · ${fmt(r.protein)} g proteine · Δ ${fmt(r.kcal-current.recipe.kcal)} kcal</div></div><span class="meal-next">›</span></button>`).join('')}</div>`;}
+function swapView(slot){
+ const current=currentMeal(slot),oldRecipe=current.recipe;
+ const type=SEED.slots.find(x=>x.id===slot).type;
+ const alternatives=SEED.catalog.concat(state.customRecipes||[]).filter(r=>r.type===type&&r.id!==oldRecipe?.id);
+ if(oldRecipe)alternatives.sort((a,b)=>Math.abs(a.kcal-oldRecipe.kcal)-Math.abs(b.kcal-oldRecipe.kcal));
+ return `<div class="eyebrow">${oldRecipe?'Sostituisci':'Aggiungi'} · ${esc(current.label)}</div>
+ <h2>Scegli una ricetta</h2>${oldRecipe?'<p class="sub">Le alternative sono ordinate per vicinanza calorica.</p>':''}
+ <div style="margin-top:13px">${alternatives.map(r=>`<button class="recipe-item" data-action="choose" data-slot="${slot}" data-recipe="${esc(r.id)}">
+  <span class="meal-icon">${ICONS[slot]}</span>
+  <span class="grow"><span class="recipe-title">${esc(r.name)}</span><br><span class="recipe-sub">${fmt(r.kcal)} kcal · ${fmt(r.protein)} g proteine${oldRecipe?` · Δ ${fmt(r.kcal-oldRecipe.kcal)} kcal`:''}</span></span>
+  <span class="meal-next">›</span></button>`).join('')}</div>`;
+}
 function transferView(){let opts=DAYS.map((x,i)=>`<option value="${i}">${x} ${dateForDay(i).getDate()}</option>`).join('');return `<div class="eyebrow">Budget settimanale invariato</div><h2>Sposta calorie</h2><p class="sub">Trasferisci una quota dal budget di un giorno a un altro. Le grammature dei pasti adattabili verranno ricalcolate.</p><form id="transfer-form" class="stack" style="margin-top:20px"><label class="field">Da quale giorno?<select name="from">${DAYS.map((x,i)=>`<option value="${i}" ${ui.fromDay===i?'selected':''}>${x}, ${fmt(budget(i))} kcal</option>`).join('')}</select></label><label class="field">A quale giorno?<select name="to">${DAYS.map((x,i)=>`<option value="${i}" ${ui.toDay===i?'selected':''}>${x}, ${fmt(budget(i))} kcal</option>`).join('')}</select></label><label class="field">Quantità di calorie<input type="number" name="amount" min="25" max="500" step="25" value="${ui.transfer}"/></label><button class="btn wide" type="submit">Trasferisci kcal</button></form>`;}
 function shopItemView(name){const agg=shoppingTotals(),s=week().shopping,needed=agg[name]||0;return `<div class="eyebrow">Lista della spesa</div><h2>${esc(name)}</h2><p class="sub">Quantità richiesta dal menu attuale: ${fmt(needed)} g</p><form id="shopform" class="stack" data-name="${esc(name)}" style="margin-top:17px"><label class="field">Già in dispensa (g)<input name="pantry" type="number" step="1" min="0" max="10000" value="${s.pantry[name]||0}"/></label><label class="field">Quantità acquistata (g)<input name="purchased" type="number" step="1" min="0" max="10000" value="${s.purchased[name]||0}"/></label><button class="btn wide" type="submit">Aggiorna disponibilità</button><button type="button" class="btn secondary wide" data-action="shopbuy" data-name="${esc(name)}">Segna il necessario come acquistato</button></form><p class="note" style="margin-top:12px">Le quantità acquistate non si azzerano quando cambi ricetta. Se il fabbisogno aumenta, l'app mostra la parte ancora da comprare.</p>`;}
 function modalView(){const m=ui.modal;let inner='';switch(m.kind){case'detail':inner=mealDetail(m.slot);break;case'swap':inner=swapView(m.slot);break;case'catalog':inner=catalogDetail(m.id);break;case'transfer':inner=transferView();break;case'shop':inner=shopItemView(m.name);break;}return `<div class="backdrop" id="modal-backdrop"><div class="sheet" role="dialog" aria-modal="true"><div class="sheet-handle"></div><div class="sheet-head"><div class="grow"></div><button class="btn icon ghost" aria-label="Chiudi" data-action="closemodal">✕</button></div><div class="sheet-body">${inner}</div></div></div>`;}
@@ -227,7 +317,23 @@ function handleAction(el){const a=el.dataset.action;switch(a){
  case'detail':ui.modal={kind:'detail',slot:el.dataset.slot};render();break;
  case'closemodal':ui.modal=null;render();break;
  case'swap':ui.modal={kind:'swap',slot:el.dataset.slot};render();break;
- case'choose':{let entry=week().days[ui.day][el.dataset.slot];entry.recipeId=el.dataset.recipe;entry.grams={};entry.locked=!['lunch','dinner'].includes(el.dataset.slot);ui.modal={kind:'detail',slot:el.dataset.slot};persist();notify('Pasto sostituito: spesa e valori aggiornati.');break;}
+ case'choose':{
+  const {slot,recipe:recipeId}=el.dataset,day=week().days[ui.day],previous=day[slot];
+  day[slot]={recipeId,grams:{},locked:!['lunch','dinner'].includes(slot)};
+  ui.modal={kind:'detail',slot};persist();notify(previous?'Ricetta sostituita.':'Ricetta aggiunta.');break;
+ }
+ case'remove-meal':{
+  const {slot}=el.dataset;
+  week().days[ui.day][slot]=null;
+  ui.modal=null;
+  persist();
+  $(`.meal[data-slot="${slot}"]`)?.focus({preventScroll:true});
+  notify('Ricetta eliminata. Menu e spesa aggiornati.');break;
+ }
+ case'reset-day-calories':{
+  delete week().dayTargets[ui.day];
+  persist();notify('Target del giorno ripristinato.');break;
+ }
  case'catalogdetail':ui.modal={kind:'catalog',id:el.dataset.recipe};render();break;
  case'filter':ui.filter=el.dataset.filter;render();break;
  case'transfer':ui.modal={kind:'transfer'};render();break;
@@ -240,7 +346,92 @@ function handleAction(el){const a=el.dataset.action;switch(a){
  case'updateapp':{if(!('serviceWorker' in navigator)){notify('Aggiornamenti non disponibili in questo browser.');break;}navigator.serviceWorker.getRegistration().then(r=>r?.update()).then(()=>notify('Controllo aggiornamenti completato. Ricarica se disponibile.'));break;}
  }}
 function importBackup(file){if(!file)return;const r=new FileReader();r.onload=()=>{try{const obj=JSON.parse(String(r.result));if(obj.format!=='diet-planner-backup'||obj.version!==1||!obj.state||!obj.state.settings||!obj.state.weeks||typeof obj.state.weeks!=='object')throw new Error('Formato di backup non valido.');if(!confirm('Sostituire tutti i dati locali con quelli del backup?'))return;state=deep(obj.state);ui.modal=null;persist();notify('Backup importato con successo.');}catch(e){notify(`Importazione non riuscita: ${e.message}`);}};r.readAsText(file);}
-function attachEvents(){document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(el){e.preventDefault();handleAction(el);}else if(e.target.id==='modal-backdrop'){ui.modal=null;render();}});
+let openMeal=null,mealGesture=null,suppressMealTap=null;
+
+function setOpenMeal(row){
+ if(openMeal&&openMeal!==row){
+  openMeal.classList.remove('is-open');
+  openMeal.style.removeProperty('--swipe-distance');
+  openMeal.querySelector('.meal-actions').inert=true;
+ }
+ openMeal=row;
+ if(row){
+  const actions=row.querySelector('.meal-actions');
+  row.style.setProperty('--swipe-distance',`${actions.offsetWidth}px`);
+  row.classList.add('is-open');
+  actions.inert=false;
+ }
+}
+
+function attachMealSwipes(){
+ document.addEventListener('pointerdown',e=>{
+  if(!e.isPrimary||e.button!==0)return;
+  suppressMealTap=null;
+  const row=e.target.closest('.meal-swipe');
+  if(row!==openMeal)setOpenMeal(null);
+  const button=e.target.closest('.meal');
+  if(!row||!button)return;
+  const width=row.querySelector('.meal-actions').offsetWidth;
+  mealGesture={row,button,width,id:e.pointerId,x:e.clientX,y:e.clientY,wasOpen:row===openMeal,dragging:false};
+ });
+ document.addEventListener('pointermove',e=>{
+  const g=mealGesture;
+  if(!g||g.id!==e.pointerId)return;
+  const dx=e.clientX-g.x,dy=e.clientY-g.y;
+  if(!g.dragging){
+   if(Math.max(Math.abs(dx),Math.abs(dy))<8)return;
+   if(Math.abs(dy)>=Math.abs(dx)||(!g.wasOpen&&dx>0)){
+    mealGesture=null;
+    return;
+   }
+   g.dragging=true;
+   g.row.classList.add('is-dragging');
+   g.button.setPointerCapture(e.pointerId);
+  }
+  const distance=clamp((g.wasOpen?g.width:0)-dx,0,g.width);
+  g.row.style.setProperty('--swipe-distance',`${distance}px`);
+ });
+ function finishSwipe(e){
+  const g=mealGesture;
+  if(!g||g.id!==e.pointerId)return;
+  mealGesture=null;
+  if(!g.dragging)return;
+  suppressMealTap=g.row;
+  const dx=e.clientX-g.x;
+  const shouldOpen=e.type==='pointerup'?(g.wasOpen?dx<38:dx<=-38):g.wasOpen;
+  g.row.classList.remove('is-dragging');
+  setOpenMeal(shouldOpen?g.row:null);
+  if(!shouldOpen)g.row.style.removeProperty('--swipe-distance');
+ }
+ document.addEventListener('pointerup',finishSwipe);
+ document.addEventListener('pointercancel',finishSwipe);
+ document.addEventListener('keydown',e=>{
+  const button=e.target.closest('.meal-swipe>.meal');
+  if(button&&e.key==='ArrowLeft'){
+   e.preventDefault();
+   const row=button.parentElement;
+   setOpenMeal(row);
+   row.querySelector('.replace-meal').focus({preventScroll:true});
+  }else if(openMeal&&e.key==='Escape'){
+   const trigger=openMeal.querySelector('.meal');
+   setOpenMeal(null);
+   trigger.focus({preventScroll:true});
+  }
+ });
+}
+function attachEvents(){
+ attachMealSwipes();
+ document.addEventListener('click',e=>{
+  const el=e.target.closest('[data-action]');
+  const row=e.target.closest('.meal-swipe');
+  if(el?.dataset.action==='detail'&&row&&e.detail){
+   if(suppressMealTap===row){suppressMealTap=null;return;}
+   if(row===openMeal){setOpenMeal(null);return;}
+  }
+  if(el){e.preventDefault();handleAction(el);}
+  else if(e.target.id==='modal-backdrop'){ui.modal=null;render();}
+ });
+ document.addEventListener('focusin',e=>{if(e.target.id==='day-calories')e.target.select();});
  document.addEventListener('input',e=>{if(e.target.id==='search-recipe'){let caret=e.target.selectionStart;ui.query=e.target.value;const list=filterCatalog(ui.filter,ui.query);const card=e.target.closest('.app-shell')?.querySelector('.card');if(card)card.innerHTML=list.length?list.map(r=>`<button class="recipe-item" data-action="catalogdetail" data-recipe="${esc(r.id)}"><div class="meal-icon">🍲</div><div class="grow"><div class="recipe-title">${esc(r.name)}</div><div class="recipe-sub">${fmt(r.kcal)} kcal · ${fmt(r.protein)} g proteine</div></div><span class="meal-next">›</span></button>`).join(''):'<p class="empty">Nessun risultato.</p>';}});
  document.addEventListener('change',e=>{
   const t=e.target;
@@ -249,6 +440,18 @@ function attachEvents(){document.addEventListener('click',e=>{const el=e.target.
   if(t.id==='backup-file'){importBackup(t.files?.[0]);t.value='';}
  });
  document.addEventListener('submit',e=>{e.preventDefault();const f=e.target,data=new FormData(f);
+  if(f.id==='day-calories-form'){
+   const raw=String(data.get('calories')).trim();
+   const target=Number(raw);
+   if(!/^\d+$/.test(raw)||!Number.isSafeInteger(target)||target<=0){
+    notify('Inserisci un numero intero di calorie maggiore di zero.');
+    f.elements.calories.focus();
+    return;
+   }
+   const w=week();
+   (w.dayTargets??={})[ui.day]=target-(w.offsets[ui.day]||0);
+   persist();notify('Target e porzioni aggiornati per questo giorno.');return;
+  }
   if(f.id==='settings-form'){
    const old=state.settings;
    const s={weight:data.get('weight')?Number(data.get('weight')):null,height:data.get('height')?Number(data.get('height')):null,age:data.get('age')?Number(data.get('age')):null,sex:String(data.get('sex')),activity:Number(data.get('activity')),energyTarget:Number(data.get('energyTarget')),proteinTarget:Number(data.get('proteinTarget')),autoBalance:data.has('autoBalance')};
