@@ -127,6 +127,7 @@ input:focus,select:focus,button:focus-visible{outline-color:#80d8b8}
 .shopping-check .item-title{flex:1;min-width:0;overflow-wrap:anywhere}
 .shopping-check input:checked~.item-title{color:var(--muted);text-decoration:line-through}
 .shopping-check .amount{flex-shrink:0;margin:0;text-align:right}
+.today-title .btn{min-height:44px;margin-bottom:17px}
 </style>
   
   <title>Diet Planner</title>
@@ -148,13 +149,38 @@ const deep=o=>JSON.parse(JSON.stringify(o));
 const DAYS=['Lun','Mar','Mer','Gio','Ven','Sab','Dom'];
 const ICONS={breakfast:'☕',lunch:'🍽️',dessertLunch:'🍫',snack:'🍎',dinner:'🥣',dessertDinner:'🍪'};
 const DEFAULT={version:1,settings:{weight:null,height:null,age:null,sex:'male',activity:1.3,energyTarget:2000,proteinTarget:150,autoBalance:true,shoppingMode:'simple'},weeks:{},favorites:[]};
-let ui={view:'today',day:dayIndex(new Date()),week:isoDate(monday(new Date())),modal:null,query:'',filter:'Tutte',fromDay:5,toDay:0,transfer:100, recipeReturn:'today'};
+const openedAt=new Date();
+let ui={view:'today',day:dayIndex(openedAt),week:isoDate(monday(openedAt)),calendarDay:isoDate(openedAt),modal:null,query:'',filter:'Tutte',fromDay:5,toDay:0,transfer:100, recipeReturn:'today'};
+let todayTimer;
 
 function dayIndex(date){return (date.getDay()+6)%7;}
 function monday(date){let d=new Date(date.getFullYear(),date.getMonth(),date.getDate());d.setDate(d.getDate()-dayIndex(d));return d;}
 function isoDate(d){return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}
 function dateFromIso(s){const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);}
 function dateForDay(i){let d=dateFromIso(ui.week);d.setDate(d.getDate()+i);return d;}
+function selectToday(now){
+ ui.day=dayIndex(now);
+ ui.week=isoDate(monday(now));
+}
+function syncToday(now){
+ if(ui.view!=='today'||ui.modal)return;
+ const localDay=isoDate(now);
+ if(localDay===ui.calendarDay)return;
+ // Follow the date if the user was displaying today. Keep an explicitly browsed date selected.
+ if(isoDate(dateForDay(ui.day))===ui.calendarDay)selectToday(now);
+ ui.calendarDay=localDay;
+}
+function refreshTodayClock(){
+ clearTimeout(todayTimer);
+ if(document.visibilityState==='hidden')return;
+ const now=new Date();
+ const nextMidnight=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1);
+ todayTimer=setTimeout(refreshTodayClock,Math.min(nextMidnight-now,60000));
+ if(ui.view!=='today'||ui.modal||isoDate(now)===ui.calendarDay)return;
+ // Preserve edits begun before midnight. The next render after saving will advance the date.
+ if(document.activeElement?.id==='day-calories'||$('#day-calories-form button[type="submit"]')?.disabled===false)return;
+ render();
+}
 function shortDate(d){return new Intl.DateTimeFormat('it-IT',{day:'numeric',month:'short'}).format(d);}
 function weekLabel(){return `${shortDate(dateForDay(0))} – ${shortDate(dateForDay(6))}`;}
 function dayLabel(i){return new Intl.DateTimeFormat('it-IT',{weekday:'long',day:'numeric',month:'long'}).format(dateForDay(i));}
@@ -243,9 +269,26 @@ function persist(){save();render();}
 function head(title,subtitle=''){return `<div class="screen-title"><p class="eyebrow">${esc(subtitle)}</p><h1>${esc(title)}</h1></div>`;}
 function progress(kcal,limit){const ratio=kcal/Math.max(1,limit);return `<div class="progress"><div class="${ratio>1.03?'over':''}" style="width:${clamp(ratio*100,0,100)}%"></div></div>`;}
 function stats(m){return `<div class="detail-stats">${[['kcal','kcal'],['protein','Proteine'],['carbs','Carbo'],['fat','Grassi'],['fiber','Fibre']].map(([k,l])=>`<div><b>${fmt(m[k],k==='kcal'?0:1)}</b><small>${l}${k==='kcal'?'':' g'}</small></div>`).join('')}</div>`;}
-function navigate(view){ui.view=view;ui.modal=null;render();window.scrollTo({top:0,behavior:'instant'});}
+function navigate(view){
+ ui.view=view;
+ ui.modal=null;
+ if(view==='today'){
+  const now=new Date();
+  selectToday(now);
+  ui.calendarDay=isoDate(now);
+ }
+ render();
+ window.scrollTo({top:0,behavior:'instant'});
+}
 function weekControl(){return `<div class="week-head"><button class="btn icon secondary" aria-label="Settimana precedente" data-action="weekprev">‹</button><div style="text-align:center"><div class="eyebrow">Settimana</div><b>${esc(weekLabel())}</b></div><button class="btn icon secondary" aria-label="Settimana successiva" data-action="weeknext">›</button></div>`;}
-function dayStrip(){return `<div class="week-day-grid">${DAYS.map((d,i)=>`<button class="day-btn ${ui.day===i?'active':''} ${isoDate(dateForDay(i))===isoDate(new Date())?'today':''}" data-action="day" data-index="${i}"><strong>${d}</strong><span>${dateForDay(i).getDate()}</span></button>`).join('')}</div>`;}
+function dayStrip(){
+ const today=ui.calendarDay;
+ return `<div class="week-day-grid">${DAYS.map((d,i)=>{
+  const date=dateForDay(i),isToday=isoDate(date)===today;
+  return `<button class="day-btn ${ui.day===i?'active':''} ${isToday?'today':''}" ${isToday?'aria-current="date"':''}
+   aria-pressed="${ui.day===i}" data-action="day" data-index="${i}"><strong>${d}</strong><span>${date.getDate()}</span></button>`;
+ }).join('')}</div>`;
+}
 function mealCard(m){
  const {slot,label}=m;
  const icon=`<span class="meal-icon" aria-hidden="true">${ICONS[slot]}</span>`;
@@ -267,7 +310,10 @@ function mealCard(m){
 function todayView(){
  const d=dayTotals(ui.day),target=budget(ui.day),meals=dailyMeals(ui.day);
  const hasTarget=week().dayTargets?.[ui.day]!=null;
- return `${head('Il tuo menu',dayLabel(ui.day))}${weekControl()}${dayStrip()}
+ const viewingToday=isoDate(dateForDay(ui.day))===ui.calendarDay;
+ return `<div class="row between today-title">${head('Il tuo menu',dayLabel(ui.day))}
+ ${viewingToday?'':'<button class="btn secondary sm" data-action="view" data-view="today">Vai a oggi</button>'}</div>
+ ${weekControl()}${dayStrip()}
  <div class="card soft" style="margin-top:15px">
   <div class="between row">
    <div>
@@ -287,7 +333,7 @@ function todayView(){
   <div class="between row tiny"><span>${fmt(d.protein)} g proteine · ${fmt(d.fiber)} g fibre</span><span>${d.kcal-target>=0?'+':''}${fmt(d.kcal-target)} kcal</span></div>
  </div>
  ${Math.abs(d.kcal-target)>120?`<div class="alert" style="margin-top:10px">Scarto di ${fmt(d.kcal-target)} kcal dal target. Controlla i pasti presenti e le porzioni adattabili.</div>`:''}
- <div class="section"><h2>I pasti di oggi</h2><button class="text-btn" data-action="view" data-view="week">Settimana ↗</button></div>
+ <div class="section"><h2>${viewingToday?'I pasti di oggi':'I pasti del giorno'}</h2><button class="text-btn" data-action="view" data-view="week">Settimana ↗</button></div>
  <div class="stack">${meals.map(mealCard).join('')}</div>
  <div class="section"><h2>Riepilogo nutrizionale</h2></div>
  <div class="card">${stats(d)}<p class="note">Stime derivate dalle grammature. Non sono valori di laboratorio né confermano che il pasto sia stato effettivamente consumato.</p></div>`;
@@ -347,7 +393,7 @@ function shoppingView(){
  ${simple?'':'<p class="note" style="margin-top:15px">Quando sostituisci una ricetta, le quantità richieste cambiano automaticamente. I prodotti già acquistati restano registrati; se serve una quantità aggiuntiva, appare di nuovo tra quelli da comprare.</p>'}`;
 }
 function settingsView(){const s=state.settings;const basal=bmr(),total=tdee();return `${head('Obiettivi','Profilo e budget alimentare')}<form id="settings-form" class="stack"><div class="card"><h3>Profilo per la stima energetica</h3><p class="sub">I dati restano soltanto sul telefono. Il metabolismo basale è una stima, non una misurazione.</p><div class="form-two" style="margin-top:15px"><label class="field">Peso (kg)<input type="number" step="0.1" min="30" max="250" name="weight" placeholder="es. 90" value="${s.weight??''}"/></label><label class="field">Altezza (cm)<input type="number" min="100" max="230" name="height" placeholder="es. 183" value="${s.height??''}"/></label><label class="field">Età (anni)<input type="number" min="18" max="100" name="age" placeholder="es. 31" value="${s.age??''}"/></label><label class="field">Formula<select name="sex"><option value="male" ${s.sex==='male'?'selected':''}>Maschile</option><option value="female" ${s.sex==='female'?'selected':''}>Femminile</option></select></label></div><label class="field">Fattore di attività (stima)<select name="activity">${[[1.2,'1,20 · Molto sedentario'],[1.3,'1,30 · Sedentario con qualche movimento'],[1.4,'1,40 · Leggermente attivo'],[1.5,'1,50 · Moderatamente attivo']].map(([v,n])=>`<option value="${v}" ${s.activity===v?'selected':''}>${n}</option>`).join('')}</select></label>${basal?`<div class="metricrow"><div class="metric"><div class="value">${fmt(basal)}</div><div class="label">BMR kcal</div></div><div class="metric"><div class="value">${fmt(total)}</div><div class="label">TDEE kcal</div></div><div class="metric"><div class="value">${fmt(total-s.energyTarget)}</div><div class="label">Deficit teorico</div></div></div>`:'<div class="alert">Inserisci peso, altezza ed età e salva per ottenere BMR e dispendio totale stimato.</div>'}</div><div class="card"><h3>Target calorico</h3><p class="sub">La media giornaliera determina il budget di sette giorni; le giornate possono avere valori diversi.</p><div class="form-two" style="margin-top:15px"><label class="field">Media kcal/giorno<input type="number" required min="1600" max="3000" step="25" name="energyTarget" value="${s.energyTarget}"/></label><label class="field">Proteine g/giorno<input type="number" required min="60" max="230" step="5" name="proteinTarget" value="${s.proteinTarget}"/></label></div><div class="card soft"><div class="eyebrow">Budget settimanale</div><div class="big-num">${fmt(s.energyTarget*7)} <span class="tiny">kcal</span></div></div><label class="switchrow"><span>Adatta automaticamente le grammature di pranzo e cena</span><input type="checkbox" name="autoBalance" ${s.autoBalance?'checked':''}/></label><p class="note">La regolazione agisce solo su ingredienti flessibili, entro limiti pratici. Se non raggiunge l'obiettivo, segnala uno scarto; non è una prescrizione medica.</p></div><button type="submit" class="btn wide">Salva obiettivi</button></form><div class="section"><h2>Archivio e privacy</h2></div><div class="card stack"><div class="success">Tutte le tue modifiche vengono salvate in IndexedDB su questo dispositivo. Nessun login o sincronizzazione cloud.</div><button class="btn secondary wide" data-action="export">Esporta backup JSON</button><button class="btn secondary wide" data-action="import">Importa backup JSON</button><input id="backup-file" type="file" accept="application/json,.json" hidden/><p class="note">Salva periodicamente il backup in File o iCloud Drive. L'eliminazione dei dati Safari o dell'app può cancellare la pianificazione locale.</p><button class="btn ghost wide" data-action="updateapp">Controlla aggiornamenti dell'app</button></div><div class="section"><h2>Informazioni</h2></div><p class="note">Calcoli nutrizionali basati sul ricettario fornito, con stime indicative e senza dati verificati sui grassi saturi. Le indicazioni sanitarie e i target vanno verificati con un professionista abilitato.</p>`;}
-function render(){setOpenMeal(null);mealGesture=null;suppressMealTap=null;const root=$('#app');if(!root)return;let content='';try{content=({today:todayView,week:weekView,recipes:recipesView,shopping:shoppingView,settings:settingsView})[ui.view]();}catch(e){console.error(e);content=`<div class="alert">Errore di visualizzazione. ${esc(e.message)}</div>`;}
+function render(){syncToday(new Date());setOpenMeal(null);mealGesture=null;suppressMealTap=null;const root=$('#app');if(!root)return;let content='';try{content=({today:todayView,week:weekView,recipes:recipesView,shopping:shoppingView,settings:settingsView})[ui.view]();}catch(e){console.error(e);content=`<div class="alert">Errore di visualizzazione. ${esc(e.message)}</div>`;}
 root.innerHTML=`<div class="app-shell"><header class="top"><div class="brand"><div class="brand-logo">◒</div>DIET PLANNER</div><span class="top-status">● Solo su questo dispositivo</span></header><main>${content}</main></div><nav class="tabs"><div class="tabs-in">${[['today','⌂','Oggi'],['week','▦','Settimana'],['recipes','◫','Ricette'],['shopping','▤','Spesa'],['settings','⚙','Obiettivi']].map(([id,ico,label])=>`<button class="tab ${ui.view===id?'active':''}" data-action="view" data-view="${id}"><span class="tab-icon">${ico}</span><span>${label}</span></button>`).join('')}</div></nav>${ui.modal?modalView():''}`;}
 function mealDetail(slot){let m=currentMeal(slot),a=m.entry,t=totalMacro(m.items);if(!m.recipe)return '';
 return `<div class="eyebrow">${esc(m.label)} · ${DAYS[ui.day]}</div><h2>${esc(m.recipe.name)}</h2><div class="row" style="margin-top:10px"><span class="pill">${fmt(m.recipe.minutes||20)} min</span><span class="pill grey">${esc(m.recipe.category)}</span></div>${stats(t)}<div class="section"><h2>Ingredienti</h2><span class="hint">Peso netto / a crudo se applicabile</span></div><table class="ing-table"><thead><tr><th>Ingrediente</th><th>Grammi</th><th>kcal</th></tr></thead><tbody>${m.items.map(x=>`<tr><td>${esc(x.name)} ${x.edited?'<span class="pill sand">Personal.</span>':''}</td><td><input aria-label="Grammi ${esc(x.name)}" type="number" step="any" min="0" max="2000" value="${x.g}" data-ing="${x.index}" data-slot="${slot}"/></td><td>${fmt(x.kcal*x.g/100)}</td></tr>`).join('')}</tbody></table><label class="switchrow" style="margin-top:8px"><span>Blocca questo pasto dal ribilanciamento automatico</span><input type="checkbox" data-lock-slot="${slot}" ${a.locked?'checked':''}></label><div class="section"><h2>Preparazione</h2></div><p class="note">${esc(m.recipe.method)}</p>${m.recipe.note?`<p class="callout" style="margin-top:10px">${esc(m.recipe.note)}</p>`:''}<div class="detail-actions"><button class="btn secondary" data-action="swap" data-slot="${slot}">Sostituisci</button><button class="btn ghost remove-meal" data-action="remove-meal" data-slot="${slot}">Elimina</button><button class="btn" data-action="closemodal">Chiudi</button></div>`;}
@@ -370,9 +416,19 @@ function modalView(){const m=ui.modal;let inner='';switch(m.kind){case'detail':i
 function fileDownload(name,blob){const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=name;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),4000);}
 function handleAction(el){const a=el.dataset.action;switch(a){
  case'view':navigate(el.dataset.view);break;
- case'day':ui.day=Number(el.dataset.index);if(el.dataset.switch)ui.view='today';render();break;
- case'weekprev':{let d=dateFromIso(ui.week);d.setDate(d.getDate()-7);ui.week=isoDate(d);persist();break;}
- case'weeknext':{let d=dateFromIso(ui.week);d.setDate(d.getDate()+7);ui.week=isoDate(d);persist();break;}
+ case'day':
+  ui.day=Number(el.dataset.index);
+  ui.calendarDay=isoDate(new Date());
+  if(el.dataset.switch)ui.view='today';
+  render();break;
+ case'weekprev':
+ case'weeknext':{
+  const d=dateFromIso(ui.week);
+  d.setDate(d.getDate()+(a==='weekprev'?-7:7));
+  ui.week=isoDate(d);
+  ui.calendarDay=isoDate(new Date());
+  persist();break;
+ }
  case'detail':ui.modal={kind:'detail',slot:el.dataset.slot};render();break;
  case'closemodal':ui.modal=null;render();break;
  case'swap':ui.modal={kind:'swap',slot:el.dataset.slot};render();break;
@@ -563,6 +619,11 @@ async function boot(){try{
  try{db=await openDatabase();state=await dbGet();}catch(e){console.error(e);state=null;notify('Archivio locale non disponibile. I dati potrebbero non essere salvati.');}
  if(!state){state=deep(DEFAULT);save();}else{state.settings={...DEFAULT.settings,...state.settings};state.weeks||={};state.favorites||=[];}
  attachEvents();render();
+ document.addEventListener('visibilitychange',refreshTodayClock);
+ window.addEventListener('pageshow',refreshTodayClock);
+ window.addEventListener('focus',refreshTodayClock);
+ document.addEventListener('focusout',e=>{if(e.target.id==='day-calories')setTimeout(refreshTodayClock,0);});
+ refreshTodayClock();
  if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').catch(e=>console.warn('Offline cache unavailable',e));
  }catch(e){console.error(e);$('#app').innerHTML=`<div class="app-shell"><div class="alert">Impossibile inizializzare Diet Planner: ${esc(e.message)}. Aggiorna la pagina e riprova.</div></div>`;}}
 boot();

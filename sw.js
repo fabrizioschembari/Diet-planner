@@ -1,5 +1,5 @@
 const CACHE_PREFIX='diet-planner-static-';
-const CACHE=CACHE_PREFIX+'v5-shopping-modes';
+const CACHE=CACHE_PREFIX+'v6-today-clock';
 const ASSETS=['./','./index.html','./icon.svg','./manifest.webmanifest'];
 
 self.addEventListener('install',event=>{
