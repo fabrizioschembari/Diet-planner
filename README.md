@@ -6,7 +6,7 @@ Applicazione statica, mobile-first, per programmare i pasti, sostituire le ricet
 
 - **Oggi**: 6 occasioni alimentari (colazione, pranzo, dolcetto, merenda, cena, dolcetto), ingredienti e nutrienti.
 - **Settimana**: piano da lunedì a domenica e somma delle calorie rispetto al budget.
-- **Ricette**: 62 ricette/alternative importate dal ricettario originale con ingredienti, quantità, tempi e valori nutrizionali stimati.
+- **Ricette**: 63 ricette e alternative con ingredienti, quantità, tempi e valori nutrizionali stimati.
 - **Sostituzioni**: cambia un pasto e aggiorna automaticamente calorie e spesa.
 - **Obiettivi**: imposta calorie medie giornaliere e proteine; calcola BMR (Mifflin–St Jeor) e TDEE indicativo, se inserisci il profilo.
 - **Calorie flessibili**: sposta calorie da un giorno all'altro mantenendo lo stesso budget settimanale.
