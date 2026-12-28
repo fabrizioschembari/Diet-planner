@@ -1,6 +1,6 @@
 const CACHE_PREFIX='diet-planner-static-';
-const CACHE=CACHE_PREFIX+'v7-lentil-ragu';
-const ASSETS=['./','./index.html','./icon.svg','./manifest.webmanifest'];
+const CACHE=CACHE_PREFIX+'v8-ios-icon';
+const ASSETS=['./','./index.html','./icon.svg','./apple-touch-icon.png','./manifest.webmanifest'];
 
 self.addEventListener('install',event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(
