@@ -1,5 +1,5 @@
 const CACHE_PREFIX='diet-planner-static-';
-const CACHE=CACHE_PREFIX+'v9-ios-install';
+const CACHE=CACHE_PREFIX+'v10-shopping-layout';
 const ASSETS=['./','./index.html','./icon.svg','./apple-touch-icon.png?v=9','./manifest.webmanifest?v=9','./icon-192.png','./icon-512.png'];
 
 self.addEventListener('install',event=>{
